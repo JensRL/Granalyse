@@ -88,7 +88,7 @@ in YAML configs (`models: [M]`), the CLI, and the Python API.
 | `inits(numax)` | priors | initial parameter estimates |
 | `specific_priors(fit)` | `set_priors` | model-specific prior distributions (both inference modes) |
 | `ordering_constraint(**params)` | likelihood | jax function returning `0.0` or `-inf` (component ordering) |
-| `norm_factors(fit)`, `amp_components` | results | amplitude normalisation factors and which amplitudes form the PDS area |
+| `norm_factors(fit)`, `amp_components` | results | amplitude normalisation factors and which amplitudes form a_gran |
 | `corr_computed` | likelihood, plotting, results | which of `a`, `b`, `d` are reconstructed from numax x scatter in correlated mode |
 | `transform_observables(df, corr)` | radius inference | posterior → (charb, A_gran); `None` + `has_radius_relation=False` to opt out |
 | `plot_components(ax, freq, eta, params, power_max)` | PDS plot | optional override of the component visualisation; returns floor levels for the y-limit. Default draws one dashed Harvey profile per `amp_components` entry (pairing a/b/l, c/d/k, e/f/m). Model J overrides this to draw vertical lines at b and d. |

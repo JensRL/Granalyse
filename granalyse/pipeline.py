@@ -15,7 +15,8 @@ from .models import get_model
 from .plotting import present_fit, prior_predictive_PDS, radius_posterior_plot
 from .priors import set_priors
 from .radius import infer_radius, select_relations
-from .results import compute_normalised_amplitudes, save_fit_params, save_run_output
+from .results import (compute_normalised_amplitudes, save_fit_params, save_run_output,
+                      warn_missing_teff)
 from .sampling import run_fit
 from .star import FitCase
 
@@ -132,9 +133,9 @@ def prepare_star_data(star, cfg):
     freq, power = gdata.read_data(fit)
     fit.nyquist = star.nyquist if star.nyquist is not None else freq[-1]
     sys_mask = None
-    if kind == "star":
-        # Kepler/TESS instrumental systematics (not in simulations): bins of clearly
-        # present catalogue peaks are excluded from the likelihood, never replaced
+    if kind == "star" and star.mission == "Kepler":
+        # Kepler SC instrumental systematics (catalogue is Kepler-only; not run for TESS
+        # or simulations): bins of clearly present peaks are excluded, never replaced
         sys_mask, _ = gdata.detect_systematics(freq, power, fit.numax, verbose=True)
     freq, power, _ = gdata.process_binning(freq, power, fit, cfg.bin_data,
                                            bin_resolution, cfg.bin_visuals, mask=sys_mask)
@@ -254,6 +255,7 @@ def _run_star_logged(star, cfg, star_dir):
     print("=" * 70)
     print(f"  STAR: {star.name}")
     print("=" * 70)
+    warn_missing_teff(star)
 
     posteriors = {}
     evidences = {}

@@ -33,6 +33,7 @@ def _run_config(args):
     from granalyse.config import load_config
     from granalyse.pipeline import (prepare_star_data, prepare_fit_case,
                                      run_single_fit, tee_stdout)
+    from granalyse.results import warn_missing_teff
 
     cfg = load_config(args.config)
     stars = {s.name: s for s in cfg.stars}
@@ -51,6 +52,7 @@ def _run_config(args):
     log_path = os.path.join(args.results_dir, safe_name, "run.log")
 
     with tee_stdout(log_path, mode="a"):
+        warn_missing_teff(star)
         # Read and bin the spectrum once, reuse it across this star's models.
         star_data = prepare_star_data(star, cfg)
         for model_name in models:

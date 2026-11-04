@@ -12,6 +12,10 @@ from .scaling import gran_a, gran_b, gran_d
 
 _GRAN_FUNCS = {"a": gran_a, "b": gran_b, "d": gran_d}
 
+# Bolometric amplitude correction A_bol = (Teff/T0)^alpha * A_mission:
+# mission -> (T0 [K], alpha), Lund (2019, MNRAS 489, 1072), Table 1
+BOL_CORR = {"Kepler": (5934.0, 0.80), "TESS": (4714.0, 0.81)}
+
 
 def pos_uncs(samples):
     """(upper, lower) 1-sigma uncertainties from the 16th/84th percentiles."""
@@ -50,28 +54,50 @@ def save_fit_params(fit, model=None):
     return pd.DataFrame(res_dict)
 
 
+def total_gran_amp(norms, teff, teff_err, mission):
+    """Bolometric total granulation amplitude a_gran [ppm] from the normalised
+    component amplitudes (each [median, +err, -err]); first-order asymmetric
+    error propagation, including the Teff error."""
+    t0, alpha = BOL_CORR[mission]
+    cbol = (teff / t0) ** alpha
+    vals = np.array([n[0] for n in norms])
+    root = np.sqrt(np.sum(vals**2))
+    a_gran = cbol * root
+    grad = cbol * vals / root
+    d_teff = alpha * a_gran / teff * teff_err
+    errs = [np.sqrt(np.sum((grad * np.array([n[i] for n in norms])) ** 2) + d_teff**2)
+            for i in (1, 2)]
+    return [a_gran, *errs]
+
+
+def warn_missing_teff(star):
+    """One-line warning when a_gran cannot be given, or lacks the Teff error."""
+    if star.teff is None:
+        print(f"  WARNING: no Teff for {star.name}; a_gran not given, "
+              "only normalised component amplitudes.")
+    elif star.teff_err is None:
+        print(f"  WARNING: no teff_err for {star.name}; a_gran errors exclude Teff.")
+
+
 def compute_normalised_amplitudes(fit, model=None):
-    """Add normalised amplitudes (a_norm, c_norm, e_norm as applicable) and
-    the total area under the granulation PDS to fit.fitresults."""
+    """Add normalised amplitudes (a_norm, c_norm, e_norm as applicable) and,
+    if Teff is known, the total granulation amplitude a_gran to fit.fitresults."""
     if model is None:
         model = get_model(fit.model)
 
     norm = model.norm_factors(fit)
     res = fit.fitresults
 
-    area = 0.0
-    area_unc_sq = 0.0
     for p in model.amp_components:
         vals = res[p]
-        p_norm = vals[0] / np.sqrt(norm[p])
-        fit.fitresults[f"{p}_norm"] = [p_norm,
+        fit.fitresults[f"{p}_norm"] = [vals[0] / np.sqrt(norm[p]),
                                        vals[1] / np.sqrt(norm[p]),
                                        vals[2] / np.sqrt(norm[p])]
-        area += p_norm**2
-        area_unc_sq += (vals[1] / np.sqrt(norm[p])) ** 2
 
-    area_unc = np.sqrt(area_unc_sq)
-    fit.fitresults["area"] = [area, area_unc, area_unc]
+    if fit.teff is not None:
+        norms = [fit.fitresults[f"{p}_norm"] for p in model.amp_components]
+        fit.fitresults["a_gran"] = total_gran_amp(norms, fit.teff, fit.teff_err or 0.0,
+                                                  fit.mission)
     return fit
 
 
@@ -82,7 +108,7 @@ def save_run_output(fit, samples, cov, evidence, evidence_err, model=None):
       FitData_model_X.csv     equal-weight posterior samples (linear scale)
       Evidence_model_X.txt    log-evidence and error
       Covariances.csv         weighted posterior covariance matrix
-      FitResults_model_X.csv  medians, uncertainties, normalised amplitudes
+      FitResults_model_X.csv  medians, uncertainties, normalised amplitudes, a_gran
     """
     if model is None:
         model = get_model(fit.model)
