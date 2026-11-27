@@ -1,12 +1,37 @@
-"""Prior construction: per-fit prior assembly (set_priors) and the
-Beta-parameterisation helpers shared with the model definitions."""
+"""Prior construction: per-fit prior assembly (set_priors), the
+Beta-parameterisation helpers shared with the model definitions, and the
+Kallinger et al. 2014 granulation scaling relations."""
 
 from collections import OrderedDict
 
 import numpy as np
 
 from . import distributions as dist
-from .scaling import gran_b
+
+
+# ================= Kallinger et al. 2014 scaling relations =================
+KALLINGER14 = {
+    "a": (3382, -0.609),
+    "b": (0.317, 0.970),
+    "d": (0.948, 0.992),
+}
+
+
+# Granulation amplitude and characteristic frequencies from numax, 
+# times a scatter factor (used by correlated inference)
+def gran_a(numax, ascat):
+    pref, exp = KALLINGER14["a"]
+    return pref * numax ** exp * ascat
+
+
+def gran_b(numax, bscat):
+    pref, exp = KALLINGER14["b"]
+    return pref * numax ** exp * bscat
+
+
+def gran_d(numax, dscat):
+    pref, exp = KALLINGER14["d"]
+    return pref * numax ** exp * dscat
 
 
 def beta_params_from_mode(lower_bound, upper_bound, numax, delta=0.1, k=10.0):
@@ -14,9 +39,6 @@ def beta_params_from_mode(lower_bound, upper_bound, numax, delta=0.1, k=10.0):
     loc = lower_bound
     end = upper_bound
     scale = end - loc
-    # Clamp the target mode just inside the upper bound: for stars with numax
-    # near the Nyquist frequency the (1 + delta) * numax mode can fall outside
-    # [lower, upper] when the bound is capped at 0.9 * nyquist.
     target_mode = min((1 + delta) * numax, loc + 0.9 * scale)
     m = (target_mode - loc) / scale
     if not (0 < m < 1):
@@ -27,8 +49,7 @@ def beta_params_from_mode(lower_bound, upper_bound, numax, delta=0.1, k=10.0):
 
 
 def beta_mode_concentration(mode, concentration, lower, upper):
-    """Beta parameters (dict with a, b, loc, scale) from a target mode and
-    concentration (= alpha + beta, > 2 for a well-defined mode) on [lower, upper]."""
+    """Beta parameters from a target mode and concentration on [lower, upper]."""
     m_norm = np.clip((mode - lower) / (upper - lower), 1e-6, 1 - 1e-6)
     alpha = m_norm * (concentration - 2.0) + 1.0
     beta = (1.0 - m_norm) * (concentration - 2.0) + 1.0
@@ -52,15 +73,10 @@ def determine_sig_prior(numax, siga):
 
 
 def set_priors(fit, model=None):
-    """Assemble the full prior dictionary for one FitCase and draw prior
-    predictive samples. Model-specific priors are delegated to the model
-    object; the rest (activity, oscillation, noise, numax) is estimated
-    from the data.
-
-    Returns the priors OrderedDict keyed/ordered by fit.fitparams. Prior
-    predictive samples are drawn separately (draw_prior_samples) so they are
-    generated lazily at plot time rather than stored on every FitCase.
+    """Assemble the full prior dictionary for one FitCase and 
+    draw prior predictive samples. 
     """
+    from .models.base import XI_ACT
     if model is None:
         from .models import get_model
         model = get_model(fit.model)
@@ -72,7 +88,8 @@ def set_priors(fit, model=None):
     low_freq = np.where(fit.freq < 0.15 * fit.numax)
     peak_power = np.max(fit.power[low_freq])
     b2_est = fit.freq[np.argmax(fit.power[low_freq])]
-    a2_est = np.sqrt(2 * peak_power * b2_est)
+    act_plateau_frac = 8 / np.pi**2
+    a2_est = np.sqrt(act_plateau_frac * peak_power * b2_est / XI_ACT)
     pris['a2'] = a2_est
     pris['b2'] = b2_est
 
@@ -134,12 +151,6 @@ def set_priors(fit, model=None):
 
     # Correlated inference: granulation params are replaced by scatter factors
     if fit.corr_inference:
-        # Scatter prior on the characteristic frequencies b and d. Default:
-        # Beta(6, 6) on [0.60, 1.40] around the Kallinger prediction. Above
-        # numax = 3000 muHz the scaling relations are extrapolated, so the
-        # lower bound is extended to 0.30 with the mode kept at 1.0; the
-        # activity component stays below (its prior tops out at gran_b/8)
-        # and b < d ordering is enforced in the likelihood.
         if fit.numax > 3000:
             scat_beta = beta_mode_concentration(1.0, 12.0, 0.30, 1.40)
         else:
@@ -147,7 +158,7 @@ def set_priors(fit, model=None):
         if 'a' in pris and 'a' in model.corr_computed:
             pris.pop('a', None)
             pris['sigma_a'] = 0.1
-            priors['sigma_a'] = dist.normal(loc=0.0, scale=0.1)  # log-normal, mean 1
+            priors['sigma_a'] = dist.normal(loc=0.0, scale=0.1)
         if 'b' in pris and 'b' in model.corr_computed:
             pris.pop('b', None)
             pris['sigma_b'] = 0.1
@@ -201,13 +212,7 @@ def set_priors(fit, model=None):
 
 
 def draw_prior_samples(fit, size=15000):
-    """Draw prior-predictive samples (linear scale) from fit.priors.
-
-    Split out of set_priors so the samples — used only for the prior corner
-    and prior-predictive PDS figures — are generated lazily at plot time
-    instead of being stored in every pickled FitCase. Uses the global numpy
-    RNG.
-    """
+    """Draw prior-predictive samples (linear scale) from fit.priors."""
     samples = np.array([fit.priors[key].rvs(size=size) for key in fit.fitparams]).T
     for key in fit.logPars:
         idx = fit.fitparams.index(key)

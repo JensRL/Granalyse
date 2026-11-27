@@ -1,16 +1,18 @@
 """
 The built-in background models of the pipeline
 
-Each model bundles its parameters, scaling-law coefficients, initial guesses,
-model-specific priors, ordering constraint, and amplitude normalisation.
+Each model bundles its parameters, granulation function, scaling-law
+coefficients, initial guesses, model-specific priors, ordering constraint, and
+amplitude normalisation.
 
 Implemented models:
   D: single Harvey component
   J: hybrid model 
   H: two Harvey components    
   T: three Harvey components
-All share white noise W, an activity Lorentzian (a2, b2), and (in the *_real
-variants) a Gaussian oscillation envelope (Posc, numax_fit, sigma).
+Each granulation function returns the granulation power only. The terms shared
+by all models (white noise W, activity (a2, b2), and the Gaussian oscillation
+envelope (Posc, numax_fit, sigma)) are added in models/base.py.
 """
 
 import jax
@@ -19,99 +21,45 @@ import numpy as np
 from scipy import integrate
 
 from .. import distributions as dist
-from ..priors import beta_params_from_mode
-from ..scaling import gran_a, gran_b, gran_d
+from ..priors import KALLINGER14, beta_params_from_mode, gran_a, gran_b, gran_d
 from .base import BackgroundModel, xi_analytic, xi_clipped
 
-# ============================ Model functions ============================
-apo_act = (2 / jnp.pi) ** 2
+# ========================== Granulation functions ==========================
+def granulation_J(nu, a, b, d, l, k):
+    return a**2 / (1 + (nu / b) ** l + (nu / d) ** k)
 
 
-@jax.jit
-def modelJ_real(nu, eta, numax_fit, a, b, d, l, k, W, Posc, sigma, a2, b2, **kwargs):
-    mod = a**2 / (1 + (nu / b) ** l + (nu / d) ** k)
-    noise = W
-    osc = Posc * jnp.exp(-0.5 * ((nu - numax_fit) / sigma) ** 2)
-    activity = apo_act * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + osc + activity) + noise
-
-
-@jax.jit
-def modelJ_back(nu, eta, a, b, d, l, k, W, a2, b2, **kwargs):
-    mod = a**2 / (1 + (nu / b) ** l + (nu / d) ** k)
-    noise = W
-    activity = apo_act * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + activity) + noise
-
-
-@jax.jit
-def modelH_real(nu, eta, numax_fit, a, c, b, d, l, k, W, Posc, sigma, a2, b2, **kwargs):
+def granulation_H(nu, a, b, c, d, l, k):
     p1 = (a**2 / b) / (1 + (nu / b) ** l)
     p2 = (c**2 / d) / (1 + (nu / d) ** k)
-    mod = p1 + p2
-    noise = W
-    osc = Posc * jnp.exp(-0.5 * ((nu - numax_fit) / sigma) ** 2)
-    activity = apo_act * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + osc + activity) + noise
+    return p1 + p2
 
 
-@jax.jit
-def modelH_back(nu, eta, a, c, b, d, l, k, W, a2, b2, **kwargs):
-    p1 = (a**2 / b) / (1 + (nu / b) ** l)
-    p2 = (c**2 / d) / (1 + (nu / d) ** k)
-    mod = p1 + p2
-    noise = W
-    activity = apo_act * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + activity) + noise
-
-
-@jax.jit
-def modelT_real(nu, eta, numax_fit, a, c, b, d, e, f, l, k, m, W, Posc, sigma, a2, b2, **kwargs):
+def granulation_T(nu, a, b, c, d, e, f, l, k, m):
     p1 = (a**2 / b) / (1 + (nu / b) ** l)
     p2 = (c**2 / d) / (1 + (nu / d) ** k)
     p3 = (e**2 / f) / (1 + (nu / f) ** m)
-    mod = p1 + p2 + p3
-    noise = W
-    osc = Posc * jnp.exp(-0.5 * ((nu - numax_fit) / sigma) ** 2)
-    activity = apo_act * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + osc + activity) + noise
+    return p1 + p2 + p3
 
 
-@jax.jit
-def modelT_back(nu, eta, a, c, b, d, e, f, l, k, m, W, a2, b2, **kwargs):
-    p1 = (a**2 / b) / (1 + (nu / b) ** l)
-    p2 = (c**2 / d) / (1 + (nu / d) ** k)
-    p3 = (e**2 / f) / (1 + (nu / f) ** m)
-    mod = p1 + p2 + p3
-    noise = W
-    activity = apo_act * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + activity) + noise
-
-
-@jax.jit
-def modelD_real(nu, eta, numax_fit, a, b, l, W, Posc, sigma, a2, b2, **kwargs):
-    mod = (a**2 / b) / (1 + (nu / b) ** l)
-    noise = W
-    osc = Posc * jnp.exp(-0.5 * ((nu - numax_fit) / sigma) ** 2)
-    activity = apo_act * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + osc + activity) + noise
-
-
-@jax.jit
-def modelD_back(nu, eta, a, b, l, W, a2, b2, **kwargs):
-    mod = (a**2 / b) / (1 + (nu / b) ** l)
-    noise = W
-    activity = apo_act * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + activity) + noise
+def granulation_D(nu, a, b, l):
+    return (a**2 / b) / (1 + (nu / b) ** l)
 
 
 # ===================== Kallinger 2014 coefficient sets ====================
 # 10**(k + e*log10(numax)) gives the scaling-law center on the linear scale.
+# a, b, d are the Kallinger et al. 2014 relations (priors.KALLINGER14, shared
+# with gran_a/b/d); c and model J's a have their own coefficients.
+def _log10_coeffs(param):
+    pref, exp = KALLINGER14[param]
+    return (np.log10(pref), exp)
+
+
 K14 = {
-    "a": (3.53, -0.609),
-    "b": (-0.499, 0.970),
+    "a": _log10_coeffs("a"),
+    "b": _log10_coeffs("b"),
     "c": (3.477, -0.609),
-    "d": (-0.02, 0.992),
+    "d": _log10_coeffs("d"),
 }
 K14_J = {**K14, "a": (3.555, -1.006)}  # J's single amplitude scales differently
 
@@ -306,8 +254,7 @@ def _norm_J(fit):
 # Per-sample (charb, A_gran) from a posterior DataFrame; A_gran is the
 # normalised total granulation amplitude before the bolometric correction.
 def norm_factors_J_vectorised(b, d, l, k, n_nodes=200, t_range=20.0):
-    """Vectorised model-J normalisation via Gauss-Legendre quadrature with the
-    substitution nu = exp(T*x), x in [-1, 1] (T=20 covers (0, inf) in practice)."""
+    """Vectorised model-J normalisation via Gauss-Legendre quadrature"""
     from numpy.polynomial.legendre import leggauss
     b = np.asarray(b, dtype=float)
     d = np.asarray(d, dtype=float)
@@ -388,8 +335,6 @@ def _obs_T(df, corr_inference=None):
 
 # ============================ Plotting overrides ============================
 def _plot_components_J(ax, freq, eta, params, power_max):
-    # J's joint denominator has no meaningful per-component profiles;
-    # mark the two characteristic frequencies instead.
     for p, ls in (("b", "dashed"), ("d", "dotted")):
         val = float(params[p])
         ax.vlines(val, 0, 0.8 * power_max, colors="g", linestyles=ls,
@@ -405,8 +350,7 @@ MODEL_D = BackgroundModel(
     params=("a", "b", "l"),
     log_params=frozenset({"a", "b"}),
     labels={"a": r"$a$ [ppm]", "b": r"$b$ [$\mu$Hz]", "l": r"$l$"},
-    func_real=modelD_real,
-    func_back=modelD_back,
+    granulation=granulation_D,
     kallinger_coeffs=K14,
     inits=_inits_D,
     specific_priors=_priors_D,
@@ -425,8 +369,7 @@ MODEL_J = BackgroundModel(
     log_params=frozenset({"a", "b", "d"}),
     labels={"a": r"$a$ [ppm]", "b": r"$b$ [$\mu$Hz]", "d": r"$d$ [$\mu$Hz]",
             "l": r"$l$", "k": r"$k$"},
-    func_real=modelJ_real,
-    func_back=modelJ_back,
+    granulation=granulation_J,
     kallinger_coeffs=K14_J,
     inits=_inits_J,
     specific_priors=_priors_J,
@@ -446,8 +389,7 @@ MODEL_H = BackgroundModel(
     log_params=frozenset({"a", "b", "c", "d"}),
     labels={"a": r"$a$ [ppm]", "b": r"$b$ [$\mu$Hz]", "c": r"$c$ [ppm]",
             "d": r"$d$ [$\mu$Hz]", "l": r"$l$", "k": r"$k$"},
-    func_real=modelH_real,
-    func_back=modelH_back,
+    granulation=granulation_H,
     kallinger_coeffs=K14,
     inits=_inits_H,
     specific_priors=_priors_H,
@@ -467,8 +409,7 @@ MODEL_T = BackgroundModel(
     labels={"a": r"$a$ [ppm]", "b": r"$b$ [$\mu$Hz]", "c": r"$c$ [ppm]",
             "d": r"$d$ [$\mu$Hz]", "e": r"$e$ [ppm]", "f": r"$f$ [$\mu$Hz]",
             "l": r"$l$", "k": r"$k$", "m": r"$m$"},
-    func_real=modelT_real,
-    func_back=modelT_back,
+    granulation=granulation_T,
     kallinger_coeffs=K14,
     inits=_inits_T,
     specific_priors=_priors_T,

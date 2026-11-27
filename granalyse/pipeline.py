@@ -17,13 +17,13 @@ from .priors import set_priors
 from .radius import infer_radius, select_relations
 from .results import (compute_normalised_amplitudes, save_fit_params, save_run_output,
                       warn_missing_teff)
+from .likelihood import sigmoid_func
 from .sampling import run_fit
 from .star import FitCase
 
 
 class _Tee:
-    """Duplicate a text stream into a log file (stdout tee for run logs)."""
-
+    """Duplicate a text stream into a log file"""
     def __init__(self, stream, logfile):
         self._stream = stream
         self._log = logfile
@@ -46,13 +46,15 @@ def tee_stdout(log_path, mode="w"):
         yield
 
 
-def _result_dirname(model_name, cfg):
+def _result_dirname(model_name, cfg, likelihood="chi2"):
     """Result-directory name"""
     parts = [f"model_{model_name}",
              "binned" if cfg.bin_data else "unbinned",
              cfg.pulsation_model.lower()]
     if cfg.correlated_inference:
         parts.append("correlatedinf")
+    if likelihood == "mixture":
+        parts.append("mixture")
     return "_".join(parts)
 
 
@@ -63,8 +65,7 @@ def _star_numax(star):
     return float(gdata.calc_numax(star.logg, star.teff))
 
 
-# Data preparation for settings left at "auto": as each shipped relation set
-# was calibrated, i.e. giants without a low-frequency cut, MS/SGB stars with one.
+# Standard data preparation settings if "auto" is chosen
 AUTO_DATA_SETTINGS = {
     "rgb": {"bin_resolution": 0.05, "low_frequency_cut": None},
     "ms_sgb": {"bin_resolution": 0.5, "low_frequency_cut": 10.0},
@@ -83,7 +84,8 @@ def data_settings(star, cfg):
 
 def _assign_paths(fit, star_name, model, cfg):
     """Set all output paths on a FitCase. FitData is written gzip-compressed"""
-    respath = os.path.join(cfg.output_dir, star_name, _result_dirname(model.name, cfg))
+    respath = os.path.join(cfg.output_dir, star_name,
+                           _result_dirname(model.name, cfg, fit.likelihood))
     fit.respath = respath + os.sep
     fit.fitdatafile = os.path.join(respath, f"FitData_model_{model.name}.csv.gz")
     fit.fitresultsfile = os.path.join(respath, f"FitResults_model_{model.name}.csv")
@@ -127,6 +129,9 @@ def prepare_star_data(star, cfg):
     fit.feh = star.feh
     fit.feh_err = star.feh_err
     fit.mission = star.mission
+    fit.fix_numax = star.fix_numax
+    fit.kind = star.kind
+    fit.likelihood = star.likelihood
 
     # Data preparation chain (identical across models)
     bin_resolution, low_frequency_cut = data_settings(star, cfg)
@@ -134,14 +139,22 @@ def prepare_star_data(star, cfg):
     fit.nyquist = star.nyquist if star.nyquist is not None else freq[-1]
     sys_mask = None
     if kind == "star" and star.mission == "Kepler":
-        # Kepler SC instrumental systematics (catalogue is Kepler-only; not run for TESS
-        # or simulations): bins of clearly present peaks are excluded, never replaced
+        # Kepler SC instrumental systematics
         sys_mask, _ = gdata.detect_systematics(freq, power, fit.numax, verbose=True)
     freq, power, _ = gdata.process_binning(freq, power, fit, cfg.bin_data,
                                            bin_resolution, cfg.bin_visuals, mask=sys_mask)
     freq, power, _ = gdata.cut_low_frequencies(freq, power, fit, low_frequency_cut)
     fit.freq, fit.power = freq, power
-    fit.eta = gdata.calc_eta(fit)
+    if kind == "simulation":
+        # Simulated flux is sampled instantaneously: no apodisation
+        fit.eta = np.ones_like(freq)
+    else:
+        fit.eta = gdata.calc_eta(fit)
+    if fit.likelihood == "mixture":
+        # Mixed-model likelihood (Larsen et al. 2025b)
+        fit.sigmoid = sigmoid_func(freq, fit.numax)
+        idx = int(np.argmin(np.abs(freq - fit.numax)))
+        fit.bagmean = 1e-2 * float(np.mean(power[max(idx - 20, 0):idx + 20]))
     return fit
 
 
@@ -159,7 +172,7 @@ def prepare_fit_case(star, model_name, cfg, star_data=None):
     model.configure_fit_parameters(fit)
     fit.inits = model.inits(fit.numax)
     fit.priors = set_priors(fit, model)
-    fit.prior_samples = None  # drawn lazily in plotting (saves prep time + pickle size)
+    fit.prior_samples = None  # drawn during plotting
 
     _assign_paths(fit, star.name, model, cfg)
     return fit
@@ -184,6 +197,9 @@ def prepare_fit_case_light(star, model_name, cfg):
     fit.feh = star.feh
     fit.feh_err = star.feh_err
     fit.mission = star.mission
+    fit.fix_numax = star.fix_numax
+    fit.kind = star.kind
+    fit.likelihood = star.likelihood
 
     model.configure_fit_parameters(fit)
     _assign_paths(fit, star.name, model, cfg)
@@ -320,7 +336,6 @@ def _run_star_logged(star, cfg, star_dir):
             source = cfg.relations.get(rel_set, "shipped")
             own = f" ({source})" if rel_set in cfg.relations else ""
             print(f"  Relations: {rel_set}{own}, numax = {numax:.4g} muHz")
-            # infer_radius draws from the global numpy RNG; seed it for reproducibility
             if cfg.seed is not None:
                 np.random.seed(cfg.seed)
             radius = infer_radius(

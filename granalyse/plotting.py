@@ -17,7 +17,8 @@ import jax
 import jax.numpy as jnp
 
 from .models import get_model
-from .scaling import gran_a, gran_b, gran_d
+from .models.base import XI_ACT
+from .priors import gran_a, gran_b, gran_d
 from .data import bin_data_simplistic
 from .likelihood import gamma_shape, log_norm, peakbogging_dist
 
@@ -54,7 +55,7 @@ def _bin_sigmoid(sigmoid, bin_size):
 def _one_component(nu, amplitude, charfreq, exponent, eta):
     """Single Harvey or activity component for plotting."""
     if exponent == 2:
-        return eta**2 * ((2 / np.pi) ** 2 * (amplitude**2 / charfreq) / (1 + (nu / charfreq) ** exponent))
+        return eta**2 * (XI_ACT * (amplitude**2 / charfreq) / (1 + (nu / charfreq) ** exponent))
     return eta**2 * (amplitude**2 / charfreq) / (1 + (nu / charfreq) ** exponent)
 
 
@@ -80,7 +81,6 @@ def _has_key(source, key):
 def _resolve_corr_params(fit, model, source, i=None, numax_for_scaling=None):
     """
     Return (a, b, d) from either posterior samples or prior_samples.
-    Returns numpy scalars safe to pass to jax model functions.
     """
     def _get(key):
         val = source[key]
@@ -207,7 +207,8 @@ def prior_predictive_PDS(fit, model=None):
     for i in range(N):
         # Resolve physical granulation params.
         a, b, d = _resolve_corr_params(fit, model, prior_samples, i,
-                                       numax_for_scaling=fit.numax if fit.corr_inference else None)
+                                       numax_for_scaling=(fit.numax if fit.corr_inference
+                                                          or fit.fix_numax else None))
 
         # Collect remaining fitparams from prior_samples at index i
         # Build the full parameter dict the model expects
@@ -226,7 +227,7 @@ def prior_predictive_PDS(fit, model=None):
         if fit.pulsmod == "Gaussian":
             numax_key = "numax_fit"
             numax_val = (float(prior_samples[numax_key][i])
-                         if fit.data_format == "STAR"
+                         if fit.data_format == "STAR" and not fit.fix_numax
                          else fit.numax)
             p["Posc"] = float(prior_samples["Posc"][i])
             p["sigma"] = float(prior_samples["sigma"][i])
@@ -349,7 +350,7 @@ def present_fit(fit, model=None):
                  color="grey", alpha=0.4, linewidth=0.4, rasterized=True)
 
     # ---- numax vline ----
-    if fit.data_format == "STAR":
+    if fit.data_format == "STAR" and not fit.fix_numax:
         numax = fit.fitresults["numax_fit"][0]
         numax_plus = fit.fitresults["numax_fit"][1]
         numax_minus = fit.fitresults["numax_fit"][2]
@@ -366,7 +367,8 @@ def present_fit(fit, model=None):
                linestyles="dashed", linewidth=1, label=numax_label)
 
     # ---- Resolve median posterior parameters ----
-    a, b, d = _resolve_corr_params(fit, model, fit.fitresults, i=None)
+    a, b, d = _resolve_corr_params(fit, model, fit.fitresults, i=None,
+                                   numax_for_scaling=fit.numax if fit.fix_numax else None)
 
     # Collect non-granulation params from fitresults
     median_p = {}
@@ -410,7 +412,7 @@ def present_fit(fit, model=None):
     def _rc(key):
         return np.random.choice(fd[key].values, N)
 
-    numaxs_N = _rc("numax_fit")
+    numaxs_N = np.full(N, float(fit.numax)) if fit.fix_numax else _rc("numax_fit")
     if fit.corr_inference:
         if "sigma_a" in fd.columns:
             sigma_as_N = _rc("sigma_a")

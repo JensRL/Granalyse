@@ -2,8 +2,7 @@
 
 A relation set is a directory holding the reference star used for the
 relative-space normalisation (reference_star.json) and the MCMC draws of the
-relation coefficients per model (relation_coefficients_<M>.csv). Coefficients
-and reference star are meaningless apart, so they are always loaded together.
+relation coefficients per model (relation_coefficients_<M>.csv).
 
 Two sets are shipped, selected per star by numax:
   ms_sgb : main-sequence and subgiant stars (Larsen et al. 2026b), reference Perky (KIC 6106415)
@@ -18,9 +17,7 @@ import pandas as pd
 
 SHIPPED_RELATIONS = ("ms_sgb", "rgb")
 
-# numax [muHz] separating the shipped sets: the Kepler long-cadence Nyquist
-# frequency, where the MS/SGB (numax > 260) and RGB (numax < 271) calibration
-# samples meet.
+# numax [muHz] separating the shipped sets: the Kepler long-cadence Nyquist frequency
 RELATION_NUMAX_SPLIT = 283.2
 
 # Outside this numax range [muHz] the relations are extrapolated: below, the
@@ -70,8 +67,7 @@ def load_relations(source="ms_sgb", models=("H", "J", "T")):
         same layout, e.g. the output of calibration/derive_relations.py.
 
     Returns {"name", "reference", "coeffs": {model: {fac,x,y,z,z2,sigma: ndarray}},
-    "n_samples": {model: int}}. Models without a coefficient file are skipped
-    with a warning.
+    "n_samples": {model: int}}. 
     """
     set_dir = _set_dir(source)
     reference = load_reference_star(source)

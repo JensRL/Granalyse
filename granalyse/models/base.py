@@ -8,6 +8,8 @@ added by creating one BackgroundModel instance and registering it.
 
 from dataclasses import dataclass, field
 from typing import Callable
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 
@@ -36,6 +38,8 @@ def xi_analytic(exponent):
     """Analytic Harvey normalisation factor (Karoff et al. 2013)."""
     return 2 * exponent * np.sin(np.pi / exponent) / (2 * np.pi)
 
+# Normalisation of the activity term, a Harvey profile with fixed exponent 2
+XI_ACT = 2 / np.pi
 
 def xi_clipped(exponent):
     """xi_analytic with the exponent clipped to [1.1, 20], for vectorised use
@@ -43,10 +47,39 @@ def xi_clipped(exponent):
     return xi_analytic(np.clip(exponent, 1.1, 20.0))
 
 
+# ==================== Common PDS terms shared by all models ====================
+def activity(nu, a2, b2):
+    """Activity component: Harvey profile with fixed exponent 2."""
+    return XI_ACT * (a2**2 / b2) / (1 + (nu / b2) ** 2)
+
+
+def oscillation_envelope(nu, numax_fit, Posc, sigma):
+    """Gaussian oscillation power excess."""
+    return Posc * jnp.exp(-0.5 * ((nu - numax_fit) / sigma) ** 2)
+
+def _build_func_real(granulation, params):
+    @jax.jit
+    def func_real(nu, eta, numax_fit, W, Posc, sigma, a2, b2, **theta):
+        mod = granulation(nu, **{p: theta[p] for p in params})
+        osc = oscillation_envelope(nu, numax_fit, Posc, sigma)
+        act = activity(nu, a2, b2)
+        return eta**2 * (mod + osc + act) + W
+    return func_real
+
+
+def _build_func_back(granulation, params):
+    @jax.jit
+    def func_back(nu, eta, W, a2, b2, **theta):
+        mod = granulation(nu, **{p: theta[p] for p in params})
+        act = activity(nu, a2, b2)
+        return eta**2 * (mod + act) + W
+    return func_back
+
+
 def harvey_component_profile(nu, amplitude, charfreq, exponent, eta):
     """Single Harvey-like component (apodised activity form for exponent 2)."""
     if exponent == 2:
-        return eta**2 * ((2 / np.pi) ** 2 * (amplitude**2 / charfreq)
+        return eta**2 * (XI_ACT * (amplitude**2 / charfreq)
                          / (1 + (nu / charfreq) ** exponent))
     return eta**2 * (amplitude**2 / charfreq) / (1 + (nu / charfreq) ** exponent)
 
@@ -81,10 +114,7 @@ class BackgroundModel:
 
     params: tuple                   # granulation parameters
     log_params: frozenset           # subset fitted in log10 space
-    labels: dict                    # LaTeX labels 
-
-    func_real: Callable             # jax model incl. oscillation envelope
-    func_back: Callable             # jax model, background only
+    labels: dict                    # LaTeX labels
 
     kallinger_coeffs: dict          #Prior coefficients from Kallinger et al. 2014
 
@@ -95,11 +125,26 @@ class BackgroundModel:
     amp_components: tuple           
     corr_computed: tuple            # of 'a','b','d': computed from scaling in corr mode
 
+    # granulation(nu, <params>) returns the granulation power only. 
+    # func_real and func_back are built from it plus the common terms (white noise, activity, oscillation envelope)
+    granulation: Callable | None = None
+    func_real: Callable | None = None   # jax model incl. oscillation envelope
+    func_back: Callable | None = None   # jax model, background only
+
     has_radius_relation: bool = True #None if the model has no granulation-radius relation.
 
     transform_observables: Callable | None = None
 
     plot_components: Callable | None = None
+
+    def __post_init__(self):
+        if self.granulation is None and (self.func_real is None or self.func_back is None):
+            raise ValueError(f"Model '{self.name}': give `granulation`, or both "
+                             "`func_real` and `func_back`.")
+        if self.func_real is None:
+            object.__setattr__(self, "func_real", _build_func_real(self.granulation, self.params))
+        if self.func_back is None:
+            object.__setattr__(self, "func_back", _build_func_back(self.granulation, self.params))
 
     @property
     def n_components(self):
@@ -141,15 +186,14 @@ class BackgroundModel:
         logPars = set(self.log_params)
         labels = {**self.labels, **{p: COMMON_LABELS[p] for p in COMMON_PARAMS}}
 
-        # numax is a free parameter when fitting a real star
+        # numax is a free parameter unless held fixed (default for simulations)
         if fit.data_format == "STAR":
-            fitparams.append("numax_fit")
-            labels["numax_fit"] = COMMON_LABELS["numax_fit"]
+            if not fit.fix_numax:
+                fitparams.append("numax_fit")
+                labels["numax_fit"] = COMMON_LABELS["numax_fit"]
             if fit.pulsmod == "Peakbogging":
                 fitparams.append("beta")
                 labels["beta"] = COMMON_LABELS["beta"]
-                # The envelope is a scaled mixture: Posc becomes the mixture
-                # height H, and sigma is fixed (Mosser et al. 2012 width).
                 logPars.discard("Posc")
                 fitparams[fitparams.index("Posc")] = "H"
                 labels["H"] = COMMON_LABELS["H"]
@@ -167,7 +211,6 @@ class BackgroundModel:
                     fitparams[fitparams.index(orig)] = scat
                     labels[scat] = COMMON_LABELS[scat]
                     labels.pop(orig, None)
-                    # only sigma_a is sampled in log space (log-normal scatter)
                     logPars.discard(orig)
                     if scat == "sigma_a":
                         logPars.add(scat)

@@ -45,7 +45,8 @@ stars:
     # low_frequency_cut: null
 
   # ...or give logg + teff and let the numax scaling relation estimate it.
-  # Simulations (kind: simulation) skip the instrumental-systematics masking.
+  
+  # 3D Simulations (kind: simulation) have different default settings, but can be specified as:
   # - name: SimulationExample
   #   pds_file: examples/data/simulated_spectrum.pow
   #   kind: simulation

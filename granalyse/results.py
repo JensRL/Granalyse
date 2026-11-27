@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .models import get_model
-from .scaling import gran_a, gran_b, gran_d
+from .priors import gran_a, gran_b, gran_d
 
 _GRAN_FUNCS = {"a": gran_a, "b": gran_b, "d": gran_d}
 
@@ -54,12 +54,18 @@ def save_fit_params(fit, model=None):
     return pd.DataFrame(res_dict)
 
 
-def total_gran_amp(norms, teff, teff_err, mission):
+def total_gran_amp(norms, teff, teff_err, mission, bolometric=False):
     """Bolometric total granulation amplitude a_gran [ppm] from the normalised
     component amplitudes (each [median, +err, -err]); first-order asymmetric
-    error propagation, including the Teff error."""
-    t0, alpha = BOL_CORR[mission]
-    cbol = (teff / t0) ** alpha
+    error propagation, including the Teff error.
+
+    bolometric=True: the amplitudes are already bolometric (simulations), so no
+    passband correction is applied and Teff is not used."""
+    if bolometric:
+        cbol, alpha, teff, teff_err = 1.0, 0.0, 1.0, 0.0
+    else:
+        t0, alpha = BOL_CORR[mission]
+        cbol = (teff / t0) ** alpha
     vals = np.array([n[0] for n in norms])
     root = np.sqrt(np.sum(vals**2))
     a_gran = cbol * root
@@ -72,6 +78,8 @@ def total_gran_amp(norms, teff, teff_err, mission):
 
 def warn_missing_teff(star):
     """One-line warning when a_gran cannot be given, or lacks the Teff error."""
+    if star.kind == "simulation":
+        return  # bolometric a_gran, no Teff needed
     if star.teff is None:
         print(f"  WARNING: no Teff for {star.name}; a_gran not given, "
               "only normalised component amplitudes.")
@@ -80,8 +88,8 @@ def warn_missing_teff(star):
 
 
 def compute_normalised_amplitudes(fit, model=None):
-    """Add normalised amplitudes (a_norm, c_norm, e_norm as applicable) and,
-    if Teff is known, the total granulation amplitude a_gran to fit.fitresults."""
+    """Add normalised amplitudes (a_norm, c_norm, e_norm as applicable) and the
+    total granulation amplitude a_gran to fit.fitresults. """
     if model is None:
         model = get_model(fit.model)
 
@@ -94,8 +102,10 @@ def compute_normalised_amplitudes(fit, model=None):
                                        vals[1] / np.sqrt(norm[p]),
                                        vals[2] / np.sqrt(norm[p])]
 
-    if fit.teff is not None:
-        norms = [fit.fitresults[f"{p}_norm"] for p in model.amp_components]
+    norms = [fit.fitresults[f"{p}_norm"] for p in model.amp_components]
+    if fit.kind == "simulation":
+        fit.fitresults["a_gran"] = total_gran_amp(norms, None, None, None, bolometric=True)
+    elif fit.teff is not None:
         fit.fitresults["a_gran"] = total_gran_amp(norms, fit.teff, fit.teff_err or 0.0,
                                                   fit.mission)
     return fit

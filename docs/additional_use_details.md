@@ -47,8 +47,24 @@ Input spectra are two-column ASCII files (frequency [µHz], power density
 - **Peakbogging mode**: a background-only likelihood with a mixture treatment
   of the oscillation region (`pulsation_model: Peakbogging`).
 - **Simulations** (`kind: simulation`, e.g. STAGGER/CO5BOLD spectra) are fit
-  through the same pipeline with νmax from log g/Teff and no instrumental
-  systematics masking.
+  through the same pipeline with νmax from log g/Teff (or given directly) and no
+  instrumental systematics masking. νmax is held fixed at that value by default
+  (`fix_numax: true`); set `fix_numax: false` to fit it. `fix_numax` can also be
+  set for real stars, and requires `correlated_inference: false`. Simulation
+  fluxes are bolometric, so `a_gran` is the quadrature sum of the normalised
+  amplitudes without passband correction, and no Teff is needed. No apodisation
+  correction is applied (eta = 1), as the simulated flux is sampled instantaneously.
+  With `pulsation_model: Gaussian`, simulations default to `likelihood: mixture`,
+  the mixed-model likelihood of Larsen et al. (2025b),
+  ln L = Σᵢ [p(νᵢ) ln L₁ᵢ + (1 − p(νᵢ)) ln L₂ᵢ]: each bin's model log-likelihood
+  L₁ is weighted by a sigmoid p(ν) (1 below ~2 νmax, falling above it), and L₂ is
+  the same χ² density with a constant mean of 1 % of the power near νmax. This
+  lowers the weight of the high-frequency end of the spectrum, where simulation
+  artefacts can dominate. The L₂ part does not depend on the model, so it shifts
+  every model's evidence by the same constant. Results are written to `*_mixture`
+  result directories. Set `likelihood: chi2` to fit a simulation with the plain χ²
+  likelihood used for stars. (The NSGF code used for Larsen et al. 2025b summed the bins
+  before applying the sigmoid, which reduced its "mixture" to plain χ².)
 
 
 ## Radius relations

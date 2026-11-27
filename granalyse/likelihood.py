@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from .models import get_model
-from .scaling import gran_a, gran_b, gran_d
+from .priors import gran_a, gran_b, gran_d
 
 LOG10 = jnp.log(10)
 
@@ -65,34 +65,28 @@ def oscpeak(nu, numax, H, sigma):
     return H * jnp.exp(-0.5 * ((nu - numax) / sigma) ** 2)
 
 
-# ------------------- mixture-likelihood helpers (legacy/simulations) -------------------
+# ------------- sigmoid-weighted mixed-model likelihood (simulations) -------------
 def sigmoid_func(x, numax, a=1, b=0, width_factor=0.5, slope=0.8):
-    """Sigmoid with plateau before numax; downweights high frequencies."""
+    """Sigmoid weight p(nu): plateau at a below ~2 numax, falling towards b above it."""
     c = 2 * numax
     width = width_factor * numax
     y = b + (a - b) / (1 + np.exp(slope * (x - c) / width))
     return y
 
 
-@jax.jit
-def compute_static_chi2(P, bagmean, sigmoid):
-    """Static chi2 term for the mixed-model likelihood."""
-    bag = jax.scipy.special.logsumexp(-P / bagmean) - jnp.log(bagmean)
-    chi2_sigmoid = jnp.log1p(-sigmoid) + bag
-    return chi2_sigmoid
+def mixed_static_term(P, shape, term1, bagmean, sigmoid):
+    """Model-independent part of the mixed-model likelihood"""
+    P = np.asarray(P, dtype=float)
+    lbag = float(term1) + (shape - 1) * np.log(P) - shape * np.log(bagmean) - shape * P / bagmean
+    return float(np.sum((1 - np.asarray(sigmoid, dtype=float)) * lbag))
 
 
 @jax.jit
-def mixed_mod_likelihood(P, dof, mod, sigmoid, chi2_sigmoid):
-    """Chi2 likelihood mixed with a sigmoid-weighted static term."""
-    shape = gamma_shape(dof)
-    term1 = log_norm(shape)
-    term2 = (shape - 1) * jnp.log(P) - shape * jnp.log(mod)
-    term3 = -shape * P / mod
-    chi2_standard = jnp.log(sigmoid) + jnp.sum((term1 + term2 + term3))
-    chi2_standard_logsum = jax.scipy.special.logsumexp(chi2_standard)
-    chi2_sigmoid_logsum = jax.scipy.special.logsumexp(chi2_sigmoid)
-    return chi2_standard_logsum + chi2_sigmoid_logsum
+def mixed_mod_likelihood(P, shape, mod, term1, sigmoid, static_term):
+    """Mixed-model likelihood of Larsen et al. (2025b):
+    Each bin's model log-likelihood is weighted by the sigmoid before the sum."""
+    lchi = term1 + (shape - 1) * jnp.log(P) - shape * jnp.log(mod) - shape * P / mod
+    return jnp.sum(sigmoid * lchi) + static_term
 
 
 # ------------------------------- loglike factory -------------------------------
@@ -112,6 +106,7 @@ def make_loglike(fit, model=None):
     keys = list(fit.priors.keys())
 
     corr_computed = set(model.corr_computed) if fit.corr_inference else set()
+    fixed = {"numax_fit": float(fit.numax)} if fit.fix_numax else {}
     constraint = model.ordering_constraint
 
     def phys_params(thetaU):
@@ -132,7 +127,7 @@ def make_loglike(fit, model=None):
 
         @jax.jit
         def loglike(theta):
-            thetaU = unpackParams(logPars, keys, theta)
+            thetaU = {**unpackParams(logPars, keys, theta), **fixed}
             thetaP = phys_params(thetaU)
             mod_back = func_back(nu=nu, eta=eta, **thetaP)
             mod_peak = oscpeak(nu, thetaU["numax_fit"], thetaU["H"], sigma)
@@ -144,12 +139,26 @@ def make_loglike(fit, model=None):
             L += constraint(**thetaP)
             return L
 
+    elif fit.pulsmod == "Gaussian" and fit.likelihood == "mixture":
+        func_real = model.func_real
+        sigmoid = jnp.array(fit.sigmoid)
+        static_term = mixed_static_term(fit.power, shape, term1, fit.bagmean, fit.sigmoid)
+
+        @jax.jit
+        def loglike(theta):
+            thetaU = {**unpackParams(logPars, keys, theta), **fixed}
+            thetaP = phys_params(thetaU)
+            mod = func_real(nu=nu, eta=eta, **thetaP)
+            L = mixed_mod_likelihood(power, shape, mod, term1, sigmoid, static_term)
+            L += constraint(**thetaP)
+            return L
+
     elif fit.pulsmod == "Gaussian":
         func_real = model.func_real
 
         @jax.jit
         def loglike(theta):
-            thetaU = unpackParams(logPars, keys, theta)
+            thetaU = {**unpackParams(logPars, keys, theta), **fixed}
             thetaP = phys_params(thetaU)
             mod = func_real(nu=nu, eta=eta, **thetaP)
             L = chi2_dist(power, shape, mod, term1)

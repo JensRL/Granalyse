@@ -79,7 +79,8 @@ def run_fit(fit, model=None):
     unweighted_samples = result.samples
     weights = jax.numpy.exp(result.logwt - result.logz[-1])
     cov = jax.numpy.cov(unweighted_samples.T, aweights=weights, ddof=0)
-    samples = dyfunc.resample_equal(unweighted_samples, np.asarray(weights))
+    samples = dyfunc.resample_equal(unweighted_samples, np.asarray(weights),
+                                    rstate=rng if fit.seed is not None else None)
     sampler.reset()
     del sampler
     return samples, cov, evidence, evidence_err

@@ -11,30 +11,22 @@ A single-Harvey model with a free white-noise level, as a user would write it:
 
 ```python
 import jax
-import jax.numpy as jnp
 import numpy as np
 
 from granalyse import BackgroundModel, register_model
 from granalyse import distributions as dist
 from granalyse.models.base import xi_analytic
+from granalyse.priors import KALLINGER14
 
 
-@jax.jit
-def mymodel_real(nu, eta, numax_fit, a, b, l, W, Posc, sigma, a2, b2, **kwargs):
-    mod = (a**2 / b) / (1 + (nu / b) ** l)
-    osc = Posc * jnp.exp(-0.5 * ((nu - numax_fit) / sigma) ** 2)
-    activity = (2 / jnp.pi) ** 2 * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + osc + activity) + W
+def my_granulation(nu, a, b, l):
+    # Granulation power only: white noise, activity, and the oscillation
+    # envelope are added by BackgroundModel.
+    return (a**2 / b) / (1 + (nu / b) ** l)
 
 
-@jax.jit
-def mymodel_back(nu, eta, a, b, l, W, a2, b2, **kwargs):
-    mod = (a**2 / b) / (1 + (nu / b) ** l)
-    activity = (2 / jnp.pi) ** 2 * (a2**2 / b2) / (1 + (nu / b2) ** 2)
-    return eta**2 * (mod + activity) + W
-
-
-K14 = {"a": (3.53, -0.609), "b": (-0.499, 0.970)}  # Kallinger 2014 log10 coeffs
+# Kallinger 2014 relations as log10 coefficients (k, e)
+K14 = {p: (np.log10(KALLINGER14[p][0]), KALLINGER14[p][1]) for p in ("a", "b")}
 
 
 def my_inits(numax):
@@ -60,8 +52,7 @@ MY_MODEL = BackgroundModel(
     params=("a", "b", "l"),
     log_params=frozenset({"a", "b"}),
     labels={"a": r"$a$ [ppm]", "b": r"$b$ [$\mu$Hz]", "l": r"$l$"},
-    func_real=mymodel_real,
-    func_back=mymodel_back,
+    granulation=my_granulation,
     kallinger_coeffs=K14,
     inits=my_inits,
     specific_priors=my_priors,
@@ -83,7 +74,8 @@ in YAML configs (`models: [M]`), the CLI, and the Python API.
 | Field | Used by | Purpose |
 |---|---|---|
 | `params`, `log_params`, `labels` | parameter assembly, corner plots | parameter names (canonical order), which are fitted in log10, LaTeX labels |
-| `func_real`, `func_back` | likelihood, plotting | jax model with/without the oscillation envelope; must accept `**kwargs` |
+| `granulation(nu, <params>)` | likelihood, plotting | granulation power only, taking exactly the parameters in `params`; the common terms (white noise, activity, oscillation envelope) are added automatically to build `func_real` (with envelope) and `func_back` (without). Plain Python, no `@jax.jit` needed |
+| `func_real`, `func_back` (optional) | likelihood, plotting | override the built model functions, e.g. for a different oscillation envelope (see below); called with all fit parameters as keywords, so must accept `**kwargs` |
 | `kallinger_coeffs` | priors, inits | `{param: (k, e)}` for `10**(k + e*log10(numax))` scaling centers |
 | `inits(numax)` | priors | initial parameter estimates |
 | `specific_priors(fit)` | `set_priors` | model-specific prior distributions (both inference modes) |
@@ -103,3 +95,24 @@ in YAML configs (`models: [M]`), the CLI, and the Python API.
   `H`, `beta`) are appended and given priors automatically.
 - A new model has no granulation–radius relation unless you derive one
   (see `calibration/`) and provide `transform_observables`.
+
+## Overriding the oscillation envelope
+
+The common terms live in `granalyse.models.base` (`activity`,
+`oscillation_envelope`). To use a different envelope, pass your own
+`func_real`; `func_back` is still built from `granulation`. For example, a
+Lorentzian envelope:
+
+```python
+import jax
+from granalyse.models.base import activity
+
+
+@jax.jit
+def my_func_real(nu, eta, numax_fit, W, Posc, sigma, a2, b2, a, b, l, **kwargs):
+    osc = Posc / (1 + ((nu - numax_fit) / sigma) ** 2)
+    return eta**2 * (my_granulation(nu, a, b, l) + osc + activity(nu, a2, b2)) + W
+
+
+MY_MODEL = BackgroundModel(..., granulation=my_granulation, func_real=my_func_real)
+```

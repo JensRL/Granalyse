@@ -11,6 +11,7 @@ from .star import Star
 
 VALID_PULSMODS = ("Gaussian", "Peakbogging")
 VALID_MISSIONS = ("Kepler", "TESS")
+VALID_LIKELIHOODS = ("chi2", "mixture")
 
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
@@ -100,6 +101,30 @@ def load_config(path):
         if kinds[str(entry["name"])] not in ("star", "simulation"):
             raise ValueError(f"Star '{entry['name']}': kind must be 'star' or 'simulation'.")
         name = str(entry["name"])
+        fix_numax = entry.get("fix_numax")
+        if fix_numax is None:
+            fix_numax = kinds[name] == "simulation"
+        if not isinstance(fix_numax, bool):
+            raise ValueError(f"Star '{name}': fix_numax must be true or false, got {fix_numax!r}.")
+        if fix_numax and raw.get("correlated_inference", True):
+            raise ValueError(
+                f"Star '{name}': fix_numax requires correlated_inference: false "
+                "(correlated inference samples the granulation through numax)."
+            )
+        likelihood = entry.get("likelihood")
+        if likelihood is None:
+            # Simulations default to the mixed-model likelihood of Larsen et al. (2025b)
+            simulation_gaussian = kinds[name] == "simulation" and pulsmod == "Gaussian"
+            likelihood = "mixture" if simulation_gaussian else "chi2"
+        if likelihood not in VALID_LIKELIHOODS:
+            raise ValueError(f"Star '{name}': likelihood must be one of {VALID_LIKELIHOODS}, "
+                             f"got {likelihood!r}.")
+        if likelihood == "mixture":
+            if kinds[name] != "simulation":
+                raise ValueError(f"Star '{name}': likelihood 'mixture' is only for kind: simulation.")
+            if pulsmod != "Gaussian":
+                raise ValueError(f"Star '{name}': likelihood 'mixture' requires "
+                                 "pulsation_model: Gaussian.")
         # Reject names that could cause path traversal
         if "/" in name or os.sep in name or ".." in name:
             raise ValueError(
@@ -121,6 +146,9 @@ def load_config(path):
                                          "bin_resolution", f"Star '{name}'"),
             low_frequency_cut=_data_setting(entry.get("low_frequency_cut", "auto"),
                                             "low_frequency_cut", f"Star '{name}'"),
+            fix_numax=fix_numax,
+            kind=kinds[name],
+            likelihood=likelihood,
         )
         stars.append(star)
 

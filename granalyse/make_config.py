@@ -32,7 +32,7 @@ def _extract_name(filename: str) -> str:
 # CSV reading
 # ---------------------------------------------------------------------------
 
-# Columns we know how to use; everything else is ignored.
+# Columns the code knows how to use; everything else is ignored.
 _KNOWN_COLS = {
     "name", "pds_file", "numax", "logg", "teff", "teff_err",
     "feh", "feh_err", "mission", "kind", "nyquist",
@@ -115,7 +115,7 @@ def _is_complete(star: dict, radius_inference: bool) -> tuple[bool, list[str]]:
 
 
 # ---------------------------------------------------------------------------
-# YAML emission helpers
+# YAML helpers
 # ---------------------------------------------------------------------------
 
 def _yaml_val(v: Any) -> str:

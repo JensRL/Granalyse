@@ -65,7 +65,7 @@ dnu_sun = 135.1    # µHz
 
 
 # ---------------------------------------------------------------------------
-# Public functions
+# General functions
 # ---------------------------------------------------------------------------
 
 def read_data(fit_class):
@@ -97,8 +97,6 @@ def _sys_window(f0, meta):
 
 
 def _variance_inflation(x, n, max_lag):
-    """Var(sum of n consecutive x) / (n Var(x)) from the sample autocorrelation of
-    x up to max_lag; >= 1. Absorbs the weak correlation of neighbouring bins."""
     x = np.asarray(x, float) - np.mean(x)
     var = np.mean(x * x)
     if x.size < 3 * max_lag or var <= 0:
@@ -118,23 +116,13 @@ def detect_systematics(freq, power, numax, sys_dict=SC_sys_peaks, fap=0.01,
 
     For each catalogue entry, the mean power in windows of several widths
     centred on it is compared with the local background B, the mean power of
-    the neighbouring sidebands (5% of the frequency wide, at most
-    sideband_width; log-linearly interpolated across the window).
-    For independent native bins of chi2_2 noise the ratio R = mean(P/B) follows
-    F(2 n_win, 2 n_side) when no systematic is present (cf. Appourchaux 2004),
-    which accounts for the noise of both the window and the background
-    estimate. The weak correlation of neighbouring bins is absorbed by
-    variance-inflation factors kappa measured in the sidebands, reducing the
-    degrees of freedom to 2n/kappa. An entry is flagged when any of its tests
-    falls below fap / (number of tests), i.e. a false-alarm probability <= fap
-    per spectrum (Bonferroni), and its whole catalogue window is then excluded.
+    the neighbouring sidebands.
 
     Entries whose window lies within protect_fwhm x FWHM of numax (envelope FWHM
     of Mosser et al. 2012) are not tested, so oscillation modes are never taken
     for systematics. Expects the native (unbinned, non-oversampled) spectrum.
 
-    Returns (mask, info): mask is True for native bins to exclude from the
-    likelihood (bins are never replaced); info has one dict per catalogue entry.
+    Returns (mask, info): mask is True for native bins to exclude from the likelihood 
     """
     from scipy.stats import f as f_dist
 
@@ -201,8 +189,6 @@ def detect_systematics(freq, power, numax, sys_dict=SC_sys_peaks, fap=0.01,
                 continue
             wts = interp_weights(freq[sel])
             R = float(np.mean(power[sel] / np.exp(wts @ lb_side)))
-            # Degrees of freedom: window (n bins) and the background estimate,
-            # whose relative variance is sum_j (w_j^2 kappa_j / n_j)
             kappa_w = float(np.dot(n_side, [_variance_inflation(r, n, max_lag) for r in ratios])
                             / n_side.sum())
             w_bar = wts.mean(axis=0)
@@ -211,7 +197,7 @@ def detect_systematics(freq, power, numax, sys_dict=SC_sys_peaks, fap=0.01,
             p = float(f_dist.sf(R, 2.0 * n / kappa_w, 2.0 * n_bg))
             tests.append((rec, p, R, 0.5 * (b - a), kappa_w))
 
-    # Bonferroni over all tests of this spectrum, then exclude whole catalogue windows
+    # Test and then exclude whole catalogue windows
     p_crit = fap / max(len(tests), 1)
     for rec in info:
         mine = [t for t in tests if t[0] is rec]
@@ -237,8 +223,7 @@ def detect_systematics(freq, power, numax, sys_dict=SC_sys_peaks, fap=0.01,
 def bin_to_res_fixed_count(freq, power, version, resolution_muHz=0.5, verbose=True,
                             mask=None):
     """Bin PDS so every output bin contains exactly s_int points. s_int is chosen to give 
-    achieved resolution closest to the requested resolution. Native bins flagged in
-    ``mask`` are excluded: a binned point containing any of them is dropped.
+    achieved resolution closest to the requested resolution. 
 
     Returns
     -------
@@ -479,9 +464,6 @@ def calc_eta(fit_class):
 def calc_numax(logg, teff):
     """
     Estimate numax using the asteroseismic scaling relation.
-
-    Solar reference values used: logg_sun=4.44, teff_sun=5777 K,
-    numax_sun=3090 µHz.
 
     Parameters
     ----------

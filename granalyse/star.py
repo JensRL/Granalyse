@@ -20,6 +20,9 @@ class Star:
     nyquist: float | None = None  # muHz; defaults per mission if None
     bin_resolution: float | str = "auto"            # muHz; "auto" = run configuration
     low_frequency_cut: float | str | None = "auto"  # muHz; None = no cut
+    fix_numax: bool = False  # True: numax held at the given value, not fitted
+    kind: str = "star"  # "star" or "simulation" (bolometric flux)
+    likelihood: str = "chi2"  # "chi2", or "mixture" (simulations; Larsen et al. 2025b)
 
     def __post_init__(self):
         if self.numax is None and (self.logg is None or self.teff is None):
@@ -92,6 +95,10 @@ class FitCase:
 
     # Correlated inference
     corr_inference: bool = False
+
+    # numax held fixed at fit.numax instead of being sampled (simulations)
+    fix_numax: bool = False
+    kind: str = "star"  # "star" or "simulation"
 
     # Stellar parameters for radius inference
     teff: float | None = None
