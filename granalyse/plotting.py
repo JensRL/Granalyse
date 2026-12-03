@@ -2,10 +2,14 @@
 Plotting and presentation functions for fitted granulation models.
 """
 
+import contextlib
+import gc
+
 import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import RendererPdf
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 from matplotlib.collections import LineCollection
 from matplotlib.ticker import FuncFormatter
@@ -26,10 +30,34 @@ plt.rcParams["agg.path.chunksize"] = 20000
 
 _CORNER_RASTER_ZORDER = 10
 _CORNER_RASTER_DPI = 150
+_PDS_FIT_DPI = 400
 
 # PDS figure y-range constraints
 _PDS_COMPONENT_MARGIN_DEX = 0.5
 _PDS_DATA_MAX_FRACTION = 0.75
+
+
+@contextlib.contextmanager
+def _pdf_raster_layer_copies():
+    """Hand each raster layer to the PDF writer as a copy while saving.
+    """
+    original = RendererPdf.draw_image
+
+    def draw_image(self, gc_, x, y, im, *args, **kwargs):
+        return original(self, gc_, x, y, np.array(im, copy=True), *args, **kwargs)
+
+    RendererPdf.draw_image = draw_image
+    try:
+        yield
+    finally:
+        RendererPdf.draw_image = original
+
+
+def _close(fig):
+    """Close a figure and free it immediately.
+    """
+    plt.close(fig)
+    gc.collect()
 
 
 def _save_corner(fig, path):
@@ -37,7 +65,8 @@ def _save_corner(fig, path):
     and all text/axes kept as vectors."""
     for ax in fig.get_axes():
         ax.set_rasterization_zorder(_CORNER_RASTER_ZORDER)
-    fig.savefig(path, dpi=_CORNER_RASTER_DPI)
+    with _pdf_raster_layer_copies():
+        fig.savefig(path, dpi=_CORNER_RASTER_DPI)
 
 
 # ---------------------------------------------------------------------------
@@ -146,7 +175,7 @@ def _prior_corner(fit):
         quiet=True,
     )
     cornerfig.savefig(fit.priorCornerfigname, dpi=500)
-    plt.close(cornerfig)
+    _close(cornerfig)
     return True
 
 
@@ -265,7 +294,7 @@ def prior_predictive_PDS(fit, model=None):
     ax.legend(by_label.values(), by_label.keys(), loc="lower left", fontsize=8)
     plt.tight_layout()
     fig.savefig(fit.priorpredictivePDSfigname, dpi=400)
-    plt.close(fig)
+    _close(fig)
     return True
 
 
@@ -632,8 +661,8 @@ def present_fit(fit, model=None):
 
     plt.draw()
     fig.tight_layout()
-    fig.savefig(fit.PDSfigname, dpi=500)
-    plt.close(fig)
+    fig.savefig(fit.PDSfigname, dpi=_PDS_FIT_DPI)
+    _close(fig)
 
     # ======================== Posterior corner plot ========================
     try:
@@ -658,12 +687,12 @@ def present_fit(fit, model=None):
             f"Posterior corner plot of model {fit.model} for {fit.name}", fontsize=40
         )
         _save_corner(cornerfig, fit.Cornerfigname)
-        plt.close(cornerfig)
+        _close(cornerfig)
     except ValueError as e:
         print(f"WARNING: Failed to create posterior corner plot for {fit.name}")
         print(f"  Error: {e}")
         if "cornerfig" in dir():
-            plt.close(cornerfig)
+            _close(cornerfig)
 
     # ======================== Prior / Posterior corner ========================
     try:
@@ -743,13 +772,13 @@ def present_fit(fit, model=None):
             )
 
         _save_corner(corner2, fit.PriorPostCornerfigname)
-        plt.close(corner2)
+        _close(corner2)
 
     except ValueError as e:
         print(f"WARNING: Failed to create prior/posterior corner plot for {fit.name}")
         print(f"  Error: {e}")
         if "corner2" in dir():
-            plt.close(corner2)
+            _close(corner2)
 
     # ======================== Correlated-params corner ========================
     if fit.corr_inference:
@@ -791,12 +820,12 @@ def present_fit(fit, model=None):
             # Filename: Cornerfigname with _corrparams suffix
             plotname = fit.Cornerfigname.replace(".pdf", "_corrparams.pdf")
             _save_corner(corrfig, plotname)
-            plt.close(corrfig)
+            _close(corrfig)
         except ValueError as e:
             print(f"WARNING: Failed to create correlated inference corner plot for {fit.name}")
             print(f"  Error: {e}")
             if "corrfig" in dir():
-                plt.close(corrfig)
+                _close(corrfig)
 
     return True
 
@@ -875,5 +904,5 @@ def radius_posterior_plot(radius_result, outpath):
     fig.subplots_adjust(wspace=0.04)
     fig.suptitle(f"Radius inference for {radius_result['star_name']}", y=1.02)
     fig.savefig(outpath, dpi=300, bbox_inches="tight")
-    plt.close(fig)
+    _close(fig)
     return True
