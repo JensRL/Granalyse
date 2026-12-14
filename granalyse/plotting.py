@@ -70,7 +70,7 @@ def _save_corner(fig, path):
 
 
 # ---------------------------------------------------------------------------
-# Small pure helpers
+# Small helpers
 # ---------------------------------------------------------------------------
 
 def _bin_sigmoid(sigmoid, bin_size):
@@ -454,8 +454,8 @@ def present_fit(fit, model=None):
         a_samples = _rc("a")
         b_samples = _rc("b")
 
-    # Slope l is always present
-    l_samples = _rc("l")
+    # Slopes l and k, when fitted (models may fix their exponents)
+    l_samples = _rc("l") if "l" in model.params else None
     W_samples = _rc("W")
 
     if fit.pulsmod == "Gaussian":
@@ -473,7 +473,7 @@ def present_fit(fit, model=None):
             d_samples = np.array([gran_d(nm, sd) for nm, sd in zip(numaxs_N, sigma_ds_N)])
         else:
             d_samples = _rc("d")
-        k_samples = _rc("k")
+        k_samples = _rc("k") if "k" in model.params else None
 
     # Model-specific extra params (c for H/T; e,f,m for T)
     extra_samples = {}

@@ -16,8 +16,6 @@ import numpy as np
 from ..models import get_model
 from .loader import load_relations
 
-R_SUN = 6.957e10  # cm
-
 # Bolometric-correction parameters per mission: C_bol = (Teff/ref)**exp
 BOLOMETRIC = {
     "Kepler": (5934.0, 0.80),
@@ -67,8 +65,7 @@ def predict_radius_direct(charbs_rel, amps_rel, teffs_rel, fehs_rel,
                 + coeffs["z"] * np.log10(teffs_rel)
                 + coeffs["z2"] * fehs_rel
                 + coeffs["sigma"] * np.random.randn(len(coeffs["sigma"])))
-    R_cm = (10 ** lg_R_rel) * reference["R_cm"]
-    return R_cm / R_SUN
+    return (10 ** lg_R_rel) * reference["radius"]
 
 
 def compute_model_weights(evidences):

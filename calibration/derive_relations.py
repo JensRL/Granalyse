@@ -83,8 +83,6 @@ _BOLOMETRIC = {
     "TESS":   (4714.0, 0.81),
 }
 
-R_SUN_CM = 6.957e10  # cm
-
 
 # ---------------------------------------------------------------------------
 # Reference star
@@ -96,20 +94,18 @@ def load_reference_params(path=None, model=None):
     (KIC 6106415), the reference of the shipped MS/SGB relations. The file must
     follow the layout of granalyse/radius/relations/<set>/reference_star.json:
 
-        {"name": ..., "teff": K, "R_cm": cm, "feh": dex,
+        {"name": ..., "teff": K, "radius": R_sun, "feh": dex,
          "models": {"H": {"amp": ppm, "charb": muHz}, ...}}
 
     `amp` must carry the same bolometric correction as the calibration sample,
     i.e. be the posterior median of the mission-corrected A_gran.
     """
+    from granalyse.radius.loader import load_reference_star, read_reference_json
     if path is None:
-        from granalyse.radius import load_reference_star
         return load_reference_star("ms_sgb")
 
-    with open(path) as f:
-        ref = json.load(f)
-
-    missing = {"teff", "R_cm", "feh", "models"} - set(ref)
+    ref = read_reference_json(Path(path))
+    missing = {"teff", "radius", "feh", "models"} - set(ref)
     if missing:
         raise ValueError(f"{path}: reference JSON missing key(s) {sorted(missing)}")
     if model is not None:
@@ -128,9 +124,9 @@ def save_reference(reference, output_dir, model):
     is a complete relation set. Refuses to mix reference stars in one set."""
     path = Path(output_dir) / "reference_star.json"
     if path.exists():
-        with open(path) as f:
-            existing = json.load(f)
-        same_star = all(existing.get(k) == reference[k] for k in ("teff", "R_cm", "feh"))
+        from granalyse.radius.loader import read_reference_json
+        existing = read_reference_json(path)
+        same_star = all(existing.get(k) == reference[k] for k in ("teff", "radius", "feh"))
         same_model = existing["models"].get(model, reference["models"][model]) \
             == reference["models"][model]
         if not (same_star and same_model):
@@ -215,11 +211,11 @@ def build_stan_data(sample_df, results_dir, model, mission, reference):
     df_rel    : pd.DataFrame  (relative log-space values used for Stan)
     skipped   : list[str]   stars that could not be processed
     """
-    ref_amp   = reference["models"][model]["amp"]
-    ref_charb = reference["models"][model]["charb"]
-    ref_teff  = reference["teff"]
-    ref_R_cm  = reference["R_cm"]
-    ref_feh   = reference["feh"]
+    ref_amp    = reference["models"][model]["amp"]
+    ref_charb  = reference["models"][model]["charb"]
+    ref_teff   = reference["teff"]
+    ref_radius = reference["radius"]
+    ref_feh    = reference["feh"]
 
     rows = []
     skipped = []
@@ -250,12 +246,9 @@ def build_stan_data(sample_df, results_dir, model, mission, reference):
 
         lg_amp_mean, lg_charb_mean, cov_m = _compute_per_star_stats(charb_s, agran_s)
 
-        # ── Normalise to relative space ──────────────────────────────────────
-        R_cm   = float(row["radius"])    * R_SUN_CM
-        R_cm_e = float(row["radius_err"]) * R_SUN_CM
-
-        R_rel     = R_cm   / ref_R_cm
-        R_rel_err = R_cm_e / ref_R_cm
+        # ── Normalise to relative space (radii in R_sun) ─────────────────────
+        R_rel     = float(row["radius"])     / ref_radius
+        R_rel_err = float(row["radius_err"]) / ref_radius
 
         teff_rel     = float(row["teff"])     / ref_teff
         teff_err_rel = float(row["teff_err"]) / ref_teff
@@ -665,7 +658,7 @@ def main(argv=None):
     reference = load_reference_params(args.reference_json, model=args.model)
     ref_name = reference.get("name", "star")
     print(f"  Reference {ref_name}: Teff={reference['teff']} K  "
-          f"R={reference['R_cm']/R_SUN_CM:.4f} R_sun  "
+          f"R={reference['radius']:.4f} R_sun  "
           f"[Fe/H]={reference['feh']}")
     print(f"  Model {args.model}: amp_ref={reference['models'][args.model]['amp']} ppm  "
           f"charb_ref={reference['models'][args.model]['charb']} uHz")

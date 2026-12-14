@@ -3,12 +3,10 @@
   "description": "Reference star KIC 7125569 used to normalise observables into relative space for the giant (RGB) granulation-radius relations. Replaces Perky (KIC 6106415), which anchors the published MS/SGB relations of arXiv:2605.26742.",
   "teff": 4643.5527,
   "teff_err": 43.1809,
-  "R_cm": 646799247000.0,
-  "R_sun": 9.2971,
-  "R_err_sun": 0.1738,
+  "radius": 9.2971,
+  "radius_err": 0.1738,
   "feh": -0.2206,
   "feh_err": 0.058,
-  "R_sun_cm": 69570000000.0,
   "teff_sun": 5777,
   "models": {
     "J": {

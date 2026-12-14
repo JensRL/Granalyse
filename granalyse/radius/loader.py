@@ -27,6 +27,9 @@ CALIBRATED_NUMAX_RANGE = (2.5, 3000.0)
 
 COEFF_KEYS = ("fac", "x", "y", "z", "z2", "sigma")
 
+# Nominal solar radius [cm]; only to read older sets giving the reference radius as R_cm
+R_SUN_CM = 6.957e10
+
 
 def _set_dir(source):
     """Directory of a shipped set name, or a user directory as given."""
@@ -54,10 +57,20 @@ def select_relations(numax, split=RELATION_NUMAX_SPLIT, warn=True):
     return "rgb" if numax < split else "ms_sgb"
 
 
+def read_reference_json(path):
+    """Read a reference_star.json. Older files give the radius as R_cm [cm];
+    it is converted to radius [R_sun]."""
+    with path.open() as f:
+        ref = json.load(f)
+    if "radius" not in ref and "R_cm" in ref:
+        ref["radius"] = ref.pop("R_cm") / R_SUN_CM
+    return ref
+
+
 def load_reference_star(source="ms_sgb"):
-    """Reference star of a relation set: teff, R_cm, feh, per-model amp/charb."""
-    with (_set_dir(source) / "reference_star.json").open() as f:
-        return json.load(f)
+    """Reference star of a relation set: teff [K], radius [R_sun], feh [dex],
+    per-model amp/charb."""
+    return read_reference_json(_set_dir(source) / "reference_star.json")
 
 
 def load_relations(source="ms_sgb", models=("H", "J", "T")):
