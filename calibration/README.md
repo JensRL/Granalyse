@@ -8,7 +8,7 @@ sample of stars with known radii.
 From the repository root:
 
 ```bash
-pip install -e ".[calibration]"     # cmdstanpy, arviz, h5netcdf, h5py
+pip install -e ".[calibration]"   
 python -c "import cmdstanpy; cmdstanpy.install_cmdstan()"
 ```
 
@@ -18,7 +18,7 @@ For a specific background model fitted to your sample of stars, the calibration 
 
 1. Reads each star's resulting posteriors and transforms each sample within to `charb` [µHz] and `A_gran` [ppm].
 2. Takes the medians of log₁₀(A_gran) and log₁₀(charb) and their 2×2 covariance, 
-along with atmospheric parameters $T_\mathrm{eff} and optionally $[\mathrm{Fe}/\mathrm{H}]$.
+along with atmospheric parameters $T_\mathrm{eff}$ and optionally $[\mathrm{Fe}/\mathrm{H}]$.
 3. Normalises everything to a chosen reference star
 4. Fits the hierarchical regression in `relation_model.stan`
 5. Saves the coefficient draws and the reference star as a relation set.

@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-calibration = ["cmdstanpy", "arviz", "h5netcdf", "h5py"]
+calibration = ["cmdstanpy", "arviz>=1.0", "h5netcdf", "h5py"]
 dev = ["pytest"]
 
 [project.scripts]

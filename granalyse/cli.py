@@ -31,16 +31,19 @@ def main(argv=None):
 
     elif args.command == "make-config":
         from .make_config import generate_config
-        generate_config(
-            output=args.output,
-            output_dir=args.output_dir,
-            models=args.models,
-            mission=args.mission,
-            no_radius_inference=args.no_radius_inference,
-            stars_csv=args.stars,
-            pds_dir=args.pds_dir,
-            pattern=args.pattern,
-        )
+        try:
+            generate_config(
+                output=args.output,
+                output_dir=args.output_dir,
+                models=args.models,
+                mission=args.mission,
+                no_radius_inference=args.no_radius_inference,
+                stars_csv=args.stars,
+                pds_dir=args.pds_dir,
+            )
+        except (ValueError, OSError) as exc:
+            print(f"[make-config] Error: {exc}", file=sys.stderr)
+            return 1
 
     return 0
 

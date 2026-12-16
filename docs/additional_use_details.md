@@ -6,7 +6,7 @@ Stellar power-density spectra should be two-column ASCII files: frequency [µHz]
 [ppm²/µHz], e.g. KASOC `.pow` files. 
 
 Stars are listed in the config file under
-`stars:` or in a CSV/TSV table, with the same fields:
+`stars:`, or in a CSV/TSV table with the same fields that `make-config` turns into that list (§ Many stars):
 
 | Column | Required | Description |
 |--------|----------|-------------|
@@ -35,15 +35,25 @@ run_pipeline(load_config("config.yaml"))
 
 ## Many stars
 
-`make-config` can write the config from a star table, a directory of spectra, or both:
+The standard route is a CSV/TSV star table with one row per star and the columns of § Input:
+`name`, `pds_file`, `numax` (or `logg` + `teff`), and `teff` + `teff_err` for radius inference.
+One command checks the table, then writes and validates the config:
 
 ```bash
-granalyse make-config --stars my_stars.csv --output config.yaml  # from a table, specifying output filename
-granalyse make-config --pds-dir data/spectra/  # starnames directly from PDS files, empty inputs otherwise
-granalyse make-config --stars my_stars.csv --pds-dir data/spectra/   # rows matched to files by name
+granalyse make-config --stars my_stars.csv --output config.yaml
 ```
 
-Missing required fields are written as `null  # FILL IN` and listed. 
+A missing column or blank required field stops `make-config` with a list of what is missing.
+Relative `pds_file` paths are read from the folder Granalyse is run in.
+
+Without a table, start from a folder of spectra and fill in the stellar parameters by hand:
+
+```bash
+granalyse make-config --pds-dir data/spectra/
+```
+
+Every two-column ASCII file in the folder is taken as a spectrum, and star names come from the
+file names. The parameters are written as `null  # FILL IN`.
 
 ## Output
 

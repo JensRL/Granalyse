@@ -55,6 +55,8 @@ To run the existing example config file, simply call:
 granalyse run examples/example_config.yaml
 ```
 
+For many stars, the `granalyse make-config` functionality can create the config from a table of stars; see [docs/additional_use_details.md](docs/additional_use_details.md) for a usage guide and further options.
+
 **Computation time**: note that the nested sampling is computationally expensive. Depending on the duration, quality, and degree of binning of the PDS, the runtime per model may be substantial.
 
 **Output size**: the saved figures and posteriors can be quite large, resulting in up to 15 MB 

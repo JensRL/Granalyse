@@ -220,7 +220,7 @@ def build_stan_data(sample_df, results_dir, model, mission, reference):
     rows = []
     skipped = []
 
-    for _, row in sample_df.iterrows():
+    for row in sample_df.to_dict("records"):
         name = str(row["name"])
         post_file = _find_posterior_file(results_dir, name, model)
         if post_file is None:
@@ -411,6 +411,11 @@ def run_stan(stan_data, df_rel, output_dir, model,
         raise ImportError(
             "calibration extras not installed; run: pip install granalyse[calibration]"
         ) from exc
+    # save_outputs() uses the ArviZ >= 1.0 API; fail before hours of sampling
+    import arviz
+    if int(arviz.__version__.split(".")[0]) < 1:
+        raise ImportError(f"ArviZ >= 1.0 is required (found {arviz.__version__}); "
+                          "run: pip install -e \".[calibration]\"")
 
     stan_file = Path(__file__).parent / "relation_model.stan"
 
@@ -643,7 +648,7 @@ def main(argv=None):
 
     # Load sample CSV
     print(f"Loading sample from {args.sample_csv}")
-    sample_df = pd.read_csv(args.sample_csv)
+    sample_df = pd.read_csv(args.sample_csv, dtype={"name": str})
     required_cols = {"name", "radius", "radius_err", "teff", "teff_err"}
     missing = required_cols - set(sample_df.columns)
     if missing:

@@ -62,22 +62,10 @@ def load_config(path):
     def _rel(p):
         return p if os.path.isabs(p) else os.path.join(config_dir, p)
 
-    if raw.get("stars_csv"):
-        if raw.get("stars"):
-            raise ValueError("Config has both 'stars' and 'stars_csv'; use only one.")
-        from .make_config import collect_star_records
-
-        pds_dir = raw.get("pds_dir")
-        star_entries = collect_star_records(
-            _rel(raw["stars_csv"]),
-            _rel(pds_dir) if pds_dir else None,
-            raw.get("pds_pattern", "*.pow"),
-            raw.get("mission", "Kepler"),
-        )
-    elif raw.get("stars"):
-        star_entries = raw["stars"]
-    else:
-        raise ValueError("Config must list stars inline under 'stars' or via 'stars_csv'.")
+    star_entries = raw.get("stars")
+    if not star_entries:
+        raise ValueError("Config must list stars under 'stars'; to build the list from a "
+                         "star table, use: granalyse make-config --stars TABLE.csv")
 
     models = [get_model(m).name for m in raw["models"]]  
 

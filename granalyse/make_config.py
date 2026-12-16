@@ -1,12 +1,11 @@
 """
 Config-file generator: `granalyse make-config`.
 
-Builds a human-readable YAML scaffold from a CSV/TSV star table and a directory
-of PDS files.
+Builds a human-readable YAML config either from a complete CSV/TSV star table,
+or from a directory of PDS files with the stellar parameters left to fill in.
 """
 
 import csv
-import glob
 import io
 import os
 import sys
@@ -29,6 +28,63 @@ def _extract_name(filename: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# PDS file detection
+# ---------------------------------------------------------------------------
+
+def _is_spectrum(path: str) -> bool:
+    """True when the first non-comment line holds two numbers (frequency, power)."""
+    try:
+        # Bounded reads: a binary file (e.g. FITS) may have no line breaks
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _ in range(1000):
+                line = f.readline(4096)
+                if not line:
+                    return False
+                fields = line.split("#", 1)[0].split()
+                if not fields:
+                    continue
+                if len(fields) < 2:
+                    return False
+                float(fields[0]), float(fields[1])
+                return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def find_spectra(pds_dir: str) -> list[str]:
+    """List the two-column ASCII spectra in pds_dir (not recursive), sorted by name."""
+    if not os.path.isdir(pds_dir):
+        raise ValueError(f"PDS directory '{pds_dir}' does not exist.")
+    spectra, skipped = [], []
+    for name in sorted(os.listdir(pds_dir)):
+        path = os.path.join(pds_dir, name)
+        if name.startswith(".") or not os.path.isfile(path):
+            continue
+        (spectra if _is_spectrum(path) else skipped).append(path)
+    if skipped:
+        print(f"[make-config] Skipped {len(skipped)} file(s) in '{pds_dir}' that are not "
+              f"two-column spectra: {_preview(os.path.basename(f) for f in skipped)}",
+              file=sys.stderr)
+    return spectra
+
+
+# ---------------------------------------------------------------------------
+# Console output
+# ---------------------------------------------------------------------------
+
+_MAX_LISTED = 5   # per-star messages beyond this are summarised as a count
+
+
+def _preview(items) -> str:
+    """First _MAX_LISTED items, comma-separated, then a count of the rest."""
+    items = list(items)
+    shown = ", ".join(items[:_MAX_LISTED])
+    rest = len(items) - _MAX_LISTED
+    return f"{shown} … and {rest} more" if rest > 0 else shown
+
+
+# ---------------------------------------------------------------------------
 # CSV reading
 # ---------------------------------------------------------------------------
 
@@ -40,8 +96,8 @@ _KNOWN_COLS = {
 _FLOAT_COLS = {"numax", "logg", "teff", "teff_err", "feh", "feh_err", "nyquist"}
 
 
-def _read_csv(path: str) -> list[dict]:
-    """Read a CSV or TSV, sniffing the delimiter.  Returns list of row dicts."""
+def _read_csv(path: str) -> tuple[set[str], list[dict]]:
+    """Read a CSV or TSV, sniffing the delimiter.  Returns (header columns, row dicts)."""
     with open(path, newline="") as f:
         sample = f.read(4096)
         f.seek(0)
@@ -80,7 +136,7 @@ def _read_csv(path: str) -> list[dict]:
             else:
                 cleaned[col] = val
         result.append(cleaned)
-    return result
+    return header_cols, result
 
 
 # ---------------------------------------------------------------------------
@@ -196,85 +252,89 @@ def _star_block(star: dict, missing: list[str], placeholder_comment: bool) -> st
 # Main generator
 # ---------------------------------------------------------------------------
 
-def collect_star_records(
-    stars_csv: str | None = None,
-    pds_dir: str | None = None,
-    pattern: str = "*.pow",
-    mission: str = "Kepler",
-) -> list[dict]:
-    """Assemble star-record dicts from a CSV table and/or a PDS directory."""
-    csv_rows: list[dict] = _read_csv(stars_csv) if stars_csv else []
+def _check_table(path: str, header: set[str], rows: list[dict],
+                 radius_inference: bool) -> None:
+    """Raise unless the table has every required column and no blank required cell."""
+    absent = [c for c in ("name", "pds_file") if c not in header]
+    if "numax" not in header and not {"logg", "teff"} <= header:
+        absent.append("numax (or logg + teff)")
+    if radius_inference:
+        absent += [c for c in ("teff", "teff_err") if c not in header and c not in absent]
+    if absent:
+        hint = (" (teff and teff_err are needed for radius inference; "
+                "--no-radius-inference drops them)") if radius_inference else ""
+        raise ValueError(f"Star table '{path}' lacks required column(s): "
+                         f"{', '.join(absent)}{hint}.")
 
-    pds_files: list[str] = []
-    if pds_dir:
-        globbed = sorted(glob.glob(os.path.join(pds_dir, pattern)))
-        if not globbed:
-            print(f"[make-config] Warning: no files matched '{pattern}' "
-                  f"in '{pds_dir}'.", file=sys.stderr)
-        pds_files = globbed
+    problems = []
+    for i, row in enumerate(rows, start=1):
+        _, missing = _is_complete(row, radius_inference)
+        if "numax" in missing:
+            missing = [m for m in missing if m not in ("numax", "logg")]
+            missing.insert(0 if "pds_file" not in missing else 1, "numax (or logg + teff)")
+        if not row.get("name"):
+            missing.insert(0, "name")
+        if missing:
+            label = f"row {i}" + (f" ({row['name']})" if row.get("name") else "")
+            problems.append(f"{label}: {', '.join(missing)}")
+    if problems:
+        listed = "\n  ".join(problems[:_MAX_LISTED])
+        if len(problems) > _MAX_LISTED:
+            listed += f"\n  … and {len(problems) - _MAX_LISTED} more"
+        raise ValueError(f"Star table '{path}' has blank required fields in "
+                         f"{len(problems)} of {len(rows)} rows:\n  {listed}")
 
-    if not csv_rows and not pds_files:
-        raise ValueError("Provide at least one of stars_csv or pds_dir.")
+    # The name sets the result directory, so a repeated name would overwrite results.
+    by_name: dict[str, list[int]] = {}
+    for i, row in enumerate(rows, start=1):
+        by_name.setdefault(row["name"], []).append(i)
+    repeated = [
+        f"{name}: rows " + ", ".join(f"{i} ({os.path.basename(rows[i - 1]['pds_file'])})"
+                                    for i in idx)
+        for name, idx in by_name.items() if len(idx) > 1
+    ]
+    if repeated:
+        listed = "\n  ".join(repeated[:_MAX_LISTED])
+        if len(repeated) > _MAX_LISTED:
+            listed += f"\n  … and {len(repeated) - _MAX_LISTED} more"
+        raise ValueError(f"Star table '{path}' repeats {len(repeated)} star name(s); "
+                         f"give each star a unique name:\n  {listed}")
 
-    stars: list[dict] = []
 
-    if csv_rows and pds_files:
-        # Matching mode: join CSV rows to files by extracted name.
-        file_map: dict[str, str] = {
-            _extract_name(f).strip(): f for f in pds_files
-        }
-        matched_names: set[str] = set()
-        for row in csv_rows:
-            csv_name = str(row.get("name") or "").strip()
-            if not csv_name:
-                print("[make-config] Warning: CSV row has empty name; skipping.",
-                      file=sys.stderr)
-                continue
-            matched_file = file_map.get(csv_name)
-            entry = dict(row)
-            if matched_file:
-                matched_names.add(csv_name)
-                if not entry.get("pds_file"):
-                    entry["pds_file"] = matched_file
-            else:
-                print(f"[make-config] Warning: CSV star '{csv_name}' has no "
-                      f"matching PDS file.", file=sys.stderr)
-            if not entry.get("mission"):
-                entry["mission"] = mission
-            stars.append(entry)
+def stars_from_table(path: str, mission: str = "Kepler",
+                     radius_inference: bool = True) -> list[dict]:
+    """Star records from a complete CSV/TSV table; raises if anything required is missing."""
+    header, rows = _read_csv(path)
+    _check_table(path, header, rows, radius_inference)
+    not_found = [r["name"] for r in rows if not os.path.isfile(r["pds_file"])]
+    if not_found:
+        print(f"[make-config] Warning: {len(not_found)} spectra not found from the current "
+              f"folder: {_preview(not_found)}", file=sys.stderr)
+    for row in rows:
+        row["mission"] = row["mission"] or mission
+    return rows
 
-        unmatched_files = set(file_map) - matched_names
-        for name in sorted(unmatched_files):
-            print(f"[make-config] Warning: PDS file for '{name}' has no "
-                  f"matching CSV row.", file=sys.stderr)
 
-    elif csv_rows:
-        # CSV-only: pds_file must come from the table.
-        for row in csv_rows:
-            entry = dict(row)
-            if not entry.get("name"):
-                print("[make-config] Warning: CSV row has empty name; skipping.",
-                      file=sys.stderr)
-                continue
-            if not entry.get("mission"):
-                entry["mission"] = mission
-            stars.append(entry)
-
-    else:
-        # pds-dir-only: names from filenames, no stellar params.
-        for f in pds_files:
-            name = _extract_name(f)
-            stars.append({
-                "name": name,
-                "pds_file": f,
-                "numax": None, "logg": None, "teff": None, "teff_err": None,
-                "feh": None, "feh_err": None, "mission": mission,
-                "kind": None, "nyquist": None,
-            })
-
-    if not stars:
-        raise ValueError("No stars could be assembled from the provided inputs.")
-    return stars
+def stars_from_pds_dir(pds_dir: str, mission: str = "Kepler") -> list[dict]:
+    """One record per spectrum, named from the file name, with empty stellar parameters."""
+    file_map: dict[str, list[str]] = {}
+    for f in find_spectra(pds_dir):
+        file_map.setdefault(_extract_name(f).strip(), []).append(f)
+    if not file_map:
+        raise ValueError(f"No spectra found in '{pds_dir}'.")
+    # Two spectra for one name would be ambiguous.
+    clashes = [f"{n} ({', '.join(os.path.basename(f) for f in fs)})"
+               for n, fs in file_map.items() if len(fs) > 1]
+    if clashes:
+        raise ValueError(f"Several spectra in '{pds_dir}' give the same star name: "
+                         f"{_preview(clashes)}. Keep one spectrum per star.")
+    return [{
+        "name": name,
+        "pds_file": f,
+        "numax": None, "logg": None, "teff": None, "teff_err": None,
+        "feh": None, "feh_err": None, "mission": mission,
+        "kind": None, "nyquist": None,
+    } for name, (f,) in file_map.items()]
 
 
 def generate_config(
@@ -286,7 +346,6 @@ def generate_config(
     no_radius_inference: bool = False,
     stars_csv: str | None = None,
     pds_dir: str | None = None,
-    pattern: str = "*.pow",
 ) -> tuple[str, bool]:
     """Generate a Granalyse YAML config scaffold.
 
@@ -297,9 +356,9 @@ def generate_config(
     models:               comma-separated model letters (e.g. 'H,J,T')
     mission:              fallback mission when not in CSV
     no_radius_inference:  if True, write radius_inference: false
-    stars_csv:            path to a CSV/TSV with star metadata
-    pds_dir:              directory to glob for PDS files
-    pattern:              glob pattern within pds_dir
+    stars_csv:            complete CSV/TSV star table (one of stars_csv, pds_dir)
+    pds_dir:              directory of PDS files; every two-column ASCII file is used,
+                          and the stellar parameters are left as FILL IN placeholders
 
     Returns
     -------
@@ -312,7 +371,13 @@ def generate_config(
     # 1. Collect star records
     # -----------------------------------------------------------------------
 
-    stars = collect_star_records(stars_csv, pds_dir, pattern, mission)
+    if bool(stars_csv) == bool(pds_dir):
+        raise ValueError("Give either a star table (stars_csv) or a folder of spectra "
+                         "(pds_dir), not both.")
+    if stars_csv:
+        stars = stars_from_table(stars_csv, mission, radius_inference)
+    else:
+        stars = stars_from_pds_dir(pds_dir, mission)
 
     # -----------------------------------------------------------------------
     # 2. Completeness check
@@ -328,13 +393,16 @@ def generate_config(
 
     incomplete = [(s, m) for s, m in completeness if m]
     if incomplete:
-        print("\n[make-config] Incomplete stars — fill in the marked fields:",
-              file=sys.stderr)
-        col_w = max(len(s["name"]) for s, _ in incomplete)
+        print(f"\n[make-config] {len(incomplete)} of {len(stars)} stars are incomplete — "
+              "fill in the marked fields:", file=sys.stderr)
+        shown = incomplete[:_MAX_LISTED]
+        col_w = max(4, *(len(s["name"]) for s, _ in shown))
         print(f"  {'Star':<{col_w}}  Missing fields", file=sys.stderr)
         print(f"  {'-'*col_w}  {'-'*30}", file=sys.stderr)
-        for s, m in incomplete:
+        for s, m in shown:
             print(f"  {s['name']:<{col_w}}  {', '.join(m)}", file=sys.stderr)
+        if len(incomplete) > _MAX_LISTED:
+            print(f"  … and {len(incomplete) - _MAX_LISTED} more", file=sys.stderr)
         print("", file=sys.stderr)
 
     # -----------------------------------------------------------------------
@@ -417,31 +485,27 @@ def add_subparser(subparsers) -> None:
     """Register the make-config subcommand on an argparse subparsers object."""
     p = subparsers.add_parser(
         "make-config",
-        help="Generate a YAML config scaffold from a star table or PDS directory.",
+        help="Generate a YAML config from a star table or a PDS directory.",
         description=(
-            "Build a human-readable Granalyse config from a CSV/TSV star table, "
-            "a directory of PDS spectra, or both.  Fields that cannot be inferred "
-            "are emitted as null # FILL IN placeholders."
+            "Build a Granalyse config from a complete CSV/TSV star table, or from a "
+            "directory of PDS spectra with the stellar parameters written as "
+            "null # FILL IN placeholders."
         ),
     )
-    p.add_argument(
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument(
         "--stars",
         metavar="TABLE.CSV",
-        help="CSV/TSV file with star metadata.  "
-             "Recognised columns: name, pds_file, numax, logg, teff, teff_err, "
-             "feh, feh_err, mission, kind, nyquist.",
+        help="Complete CSV/TSV star table, one row per star.  Required columns: name, "
+             "pds_file, numax (or logg + teff), teff and teff_err (not with "
+             "--no-radius-inference).  Optional: feh, feh_err, mission, kind, nyquist.",
     )
-    p.add_argument(
+    source.add_argument(
         "--pds-dir",
         metavar="DIR",
-        help="Directory containing PDS spectrum files.  Star names are extracted "
-             "from filenames automatically.",
-    )
-    p.add_argument(
-        "--pattern",
-        default="*.pow",
-        metavar="GLOB",
-        help="Glob pattern for PDS files within --pds-dir (default: '*.pow').",
+        help="Directory of PDS spectra instead of a table: every two-column ASCII file "
+             "in it is used, star names come from the filenames, and the stellar "
+             "parameters are left to fill in.",
     )
     p.add_argument(
         "--output",
